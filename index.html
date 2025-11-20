@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Treasure Hunt</title>
+    
+    <!-- 1. Load Tailwind CSS (Design) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 2. Load React & Icons from the Cloud (No installation needed) -->
+    <script type="importmap">
+      {
+        "imports": {
+          "react": "https://esm.sh/react@18.2.0",
+          "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+          "lucide-react": "https://esm.sh/lucide-react@0.263.1"
+        }
+      }
+    </script>
+
+    <!-- 3. App Styles -->
+    <style>
+        body { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            75% { transform: translateX(5px); }
+        }
+        .animate-shake { animation: shake 0.2s ease-in-out 0s 2; }
+        @keyframes draw { to { stroke-dashoffset: 0; } }
+        .animate-draw { animation: draw 2s ease-out forwards; }
+        /* Hide scrollbar for clean look */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="bg-stone-100 text-stone-800 antialiased select-none overflow-hidden">
+    <div id="root"></div>
+
+    <!-- 4. The Application Logic -->
+    <script type="module">
+        import React, { useState, useEffect, useRef } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { Map as MapIcon, Compass, Lock, Unlock, Gift, MapPin, Navigation, Key, Search, Star, Coffee, Book, TreePine, Clapperboard, Train, Bone, ArrowLeft, X, Flag, Anchor, Mountain, Trees } from 'lucide-react';
+
+        // --- SOUND EFFECTS ---
+        const playSuccessSound = () => {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContext) return;
+            const ctx = new AudioContext();
+            const notes = [523.25, 659.25, 783.99, 1046.50]; // C Major
+            notes.forEach((freq, i) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.type = 'sine';
+                osc.frequency.value = freq;
+                const startTime = ctx.currentTime + (i * 0.1);
+                gain.gain.setValueAtTime(0, startTime);
+                gain.gain.linearRampToValueAtTime(0.2, startTime + 0.05);
+                gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.4);
+                osc.start(startTime);
+                osc.stop(startTime + 0.5);
+            });
+        };
+
+        const playErrorSound = () => {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContext) return;
+            const ctx = new AudioContext();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(150, ctx.currentTime);
+            osc.frequency.linearRampToValueAtTime(100, ctx.currentTime + 0.2);
+            gain.gain.setValueAtTime(0.1, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.3);
+        };
+
+        // --- DATA ---
+        const HUNT_DATA = [
+            { id: 1, title: "The Caffeine Fix", type: "Location", icon: React.createElement(Coffee, {size: 24}), lockedDescription: "Go to the coffee shop on Main St. The password is the name of the drink I always order.", password: "latte", content: "Great start! Now that you are caffeinated, it's time for some fresh air. Next Location: The City Park. Look for the bench where we sat and watched the dogs play." },
+            { id: 2, title: "The Park Bench", type: "Puzzle", icon: React.createElement(TreePine, {size: 24}), lockedDescription: "Find the plaque on the 3rd bench near the fountain. The password is the YEAR listed on it.", password: "1984", content: "That bench has seen a lot of history. Next Clue: Head to the Public Library. We are looking for a specific book in the mystery section." },
+            { id: 3, title: "The Library", type: "Search", icon: React.createElement(Book, {size: 24}), lockedDescription: "Find 'The Blue Mystery' in Aisle 4. The password is the 5th word on page 10.", password: "blue", content: "Shhh! You found the book. Next Clue: Go to the Old Oak Tree behind the library. What is scattered all over the ground there?" },
+            { id: 4, title: "The Old Oak", type: "Nature", icon: React.createElement(TreePine, {size: 24}), lockedDescription: "Look at the ground beneath the tree. The password is the name of the nut found there.", password: "acorn", content: "A mighty oak from a little acorn grows. Next Clue: The Movie Theater downtown. Go to the ticket booth." },
+            { id: 5, title: "The Cinema", type: "Fun", icon: React.createElement(Clapperboard, {size: 24}), lockedDescription: "Ask the ticket person for the 'Special Combo'. The password is the snack they hand you.", password: "popcorn", content: "Movie Magic! Did you eat it all already? Next Clue: The Central Train Station. Find the departure board." },
+            { id: 6, title: "Train Station", type: "Travel", icon: React.createElement(Train, {size: 24}), lockedDescription: "Look at the poster for the 'Midnight Express'. The password is the price of a ticket.", password: "ticket", content: "All Aboard! Trains going anywhere and everywhere. But you are going to a museum. Next Clue: The Natural History Museum. Find the T-Rex exhibit." },
+            { id: 7, title: "The Museum", type: "History", icon: React.createElement(Bone, {size: 24}), lockedDescription: "Go to the T-Rex. The password is the name of the dinosaur on the sign.", password: "rex", content: "Jurassic World! He looks hungry. Final Step: Go back home. Check the freezer." },
+            { id: 8, title: "The Treasure", type: "Treasure", icon: React.createElement(Gift, {size: 24}), lockedDescription: "Open the freezer. Find the frozen envelope. Enter the code written inside.", password: "open", content: "CONGRATULATIONS! You have completed the Grand Scavenger Hunt! Your Real Gift Location: Look under the sofa cushions!" }
+        ];
+
+        // --- COMPONENTS ---
+        const MapDecoration = ({ type, style }) => React.createElement("div", { className: "absolute text-slate-300/40 pointer-events-none", style }, React.createElement(type));
+
+        const MapPath = ({ unlockedIds }) => {
+            const rowHeight = 160;
+            return React.createElement("svg", { className: "absolute top-0 left-0 w-full h-full pointer-events-none z-0 overflow-visible" },
+                React.createElement("defs", null,
+                    React.createElement("linearGradient", { id: "goldGradient", x1: "0%", y1: "0%", x2: "100%", y2: "0%" },
+                        React.createElement("stop", { offset: "0%", stopColor: "#d97706" }),
+                        React.createElement("stop", { offset: "50%", stopColor: "#fbbf24" }),
+                        React.createElement("stop", { offset: "100%", stopColor: "#d97706" })
+                    )
+                ),
+                HUNT_DATA.map((_, index) => {
+                    if (index === HUNT_DATA.length - 1) return null;
+                    const startX = index % 2 === 0 ? "25%" : "75%";
+                    const startY = index * rowHeight + 60;
+                    const endX = (index + 1) % 2 === 0 ? "25%" : "75%";
+                    const endY = (index + 1) * rowHeight + 60;
+                    const cp1Y = startY + 80;
+                    const cp2Y = endY - 80;
+                    const isUnlocked = unlockedIds.includes(HUNT_DATA[index].id);
+                    
+                    return React.createElement("g", { key: index },
+                        React.createElement("path", { d: `M ${startX} ${startY} C ${startX} ${cp1Y}, ${endX} ${cp2Y}, ${endX} ${endY}`, fill: "none", stroke: "#cbd5e1", strokeWidth: "4", strokeDasharray: "8,8", strokeLinecap: "round" }),
+                        isUnlocked && React.createElement("path", { d: `M ${startX} ${startY} C ${startX} ${cp1Y}, ${endX} ${cp2Y}, ${endX} ${endY}`, fill: "none", stroke: "url(#goldGradient)", strokeWidth: "4", strokeLinecap: "round", className: "animate-draw", style: { strokeDasharray: 1000, strokeDashoffset: 0, animation: 'draw 2s ease-out forwards' } })
+                    );
+                })
+            );
+        };
+
+        const App = () => {
+            const [unlockedIds, setUnlockedIds] = useState([]);
+            const [selectedItem, setSelectedItem] = useState(null);
+            const [input, setInput] = useState('');
+            const [error, setError] = useState('');
+            const [shaking, setShaking] = useState(false);
+
+            const handleUnlock = (id) => { setUnlockedIds(prev => [...prev, id]); };
+            const clearSelection = () => { setSelectedItem(null); setInput(''); setError(''); };
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if (input.toLowerCase().trim() === selectedItem.password.toLowerCase()) {
+                    playSuccessSound();
+                    handleUnlock(selectedItem.id);
+                } else {
+                    playErrorSound();
+                    setShaking(true);
+                    setError('Incorrect password');
+                    setTimeout(() => setShaking(false), 500);
+                }
+            };
+
+            return React.createElement("div", { className: "h-screen w-screen bg-[#fdf6e3] overflow-hidden font-sans text-stone-800" },
+                
+                // MAIN MAP VIEW
+                !selectedItem && React.createElement("div", { className: "h-full w-full flex flex-col relative" },
+                    React.createElement("div", { className: "absolute inset-0 opacity-40 pointer-events-none", style: { backgroundImage: `radial-gradient(#a8a29e 1px, transparent 1px)`, backgroundSize: '40px 40px' } }),
+                    React.createElement(MapDecoration, { type: Compass, style: { top: '10%', right: '10%', transform: 'rotate(15deg) scale(2)' } }),
+                    React.createElement(MapDecoration, { type: Anchor, style: { bottom: '15%', left: '10%', transform: 'rotate(-15deg) scale(1.5)' } }),
+                    
+                    React.createElement("div", { className: "p-6 bg-[#fdf6e3]/90 backdrop-blur border-b border-stone-200 shadow-sm z-10" },
+                        React.createElement("div", { className: "flex items-center gap-2 text-amber-700 mb-1" },
+                            React.createElement(MapIcon, { size: 20 }),
+                            React.createElement("span", { className: "font-bold tracking-[0.2em] text-xs uppercase" }, "Treasure Map")
+                        ),
+                        React.createElement("h1", { className: "text-3xl font-black text-stone-900 tracking-tight font-serif" }, "The Journey")
+                    ),
+
+                    React.createElement("div", { className: "flex-1 overflow-y-auto overflow-x-hidden no-scrollbar relative z-10" },
+                        React.createElement("div", { className: "relative w-full", style: { height: `${HUNT_DATA.length * 160 + 100}px` } },
+                            React.createElement(MapPath, { unlockedIds }),
+                            HUNT_DATA.map((item, index) => {
+                                const isUnlocked = unlockedIds.includes(item.id);
+                                const isLeft = index % 2 === 0;
+                                return React.createElement("div", { key: item.id, className: "absolute w-full flex justify-center", style: { top: `${index * 160}px` } },
+                                    React.createElement("div", { className: `relative flex flex-col items-center w-40 transition-transform duration-300 ${isLeft ? '-translate-x-16' : 'translate-x-16'}` },
+                                        React.createElement("button", {
+                                            onClick: () => setSelectedItem(item),
+                                            className: `relative z-10 w-16 h-16 rounded-full flex items-center justify-center border-4 shadow-xl transition-all duration-300 ${isUnlocked ? 'bg-amber-100 border-amber-500 text-amber-700' : 'bg-stone-100 border-stone-300 text-stone-400'}`
+                                        }, isUnlocked ? React.createElement(Unlock, { size: 24 }) : (item.type === 'Treasure' ? React.createElement(Gift, { size: 24 }) : React.createElement(Lock, { size: 24 }))),
+                                        React.createElement("div", { className: "mt-3 px-3 py-2 bg-white/90 backdrop-blur-sm rounded-lg border border-stone-200 shadow-sm text-center min-w-[140px]" },
+                                            React.createElement("div", { className: "text-xs font-bold text-stone-500 uppercase tracking-wider mb-0.5" }, isUnlocked ? 'Completed' : `Step ${index + 1}`),
+                                            React.createElement("div", { className: `font-bold text-sm leading-tight ${isUnlocked ? 'text-amber-700' : 'text-stone-800'}` }, item.title)
+                                        )
+                                    )
+                                );
+                            })
+                        )
+                    )
+                ),
+
+                // PASSWORD SCREEN (LOCKED)
+                selectedItem && !unlockedIds.includes(selectedItem.id) && React.createElement("div", { className: "absolute inset-0 z-50 bg-[#fdf6e3] flex flex-col animate-in slide-in-from-right duration-300" },
+                    React.createElement("div", { className: "p-4 bg-[#fdf6e3]/90 backdrop-blur border-b border-stone-200 flex items-center gap-4" },
+                        React.createElement("button", { onClick: clearSelection, className: "p-2 -ml-2 rounded-full hover:bg-stone-200 text-stone-600" }, React.createElement(ArrowLeft, { size: 24 })),
+                        React.createElement("span", { className: "font-bold text-stone-800 font-serif" }, "Unlock Clue")
+                    ),
+                    React.createElement("div", { className: "flex-1 p-6 flex flex-col items-center pt-8 overflow-y-auto" },
+                        React.createElement("div", { className: "w-24 h-24 bg-white rounded-full flex items-center justify-center mb-8 shadow-xl border-4 border-[#fdf6e3] ring-1 ring-stone-200 text-stone-400" }, selectedItem.icon),
+                        React.createElement("div", { className: "bg-white p-8 rounded-2xl shadow-xl border border-stone-200 mb-8 w-full max-w-md transform rotate-1" },
+                            React.createElement("div", { className: "flex items-center gap-2 text-amber-600 font-bold text-xs uppercase tracking-widest mb-4" }, React.createElement(Compass, { size: 14 }), "Objective"),
+                            React.createElement("p", { className: "text-stone-600 font-serif text-lg leading-relaxed italic" }, `"${selectedItem.lockedDescription}"`)
+                        ),
+                        React.createElement("form", { onSubmit: handleSubmit, className: `w-full max-w-md space-y-4 ${shaking ? 'animate-shake' : ''}` },
+                            React.createElement("input", { type: "text", value: input, onChange: (e) => { setInput(e.target.value); setError(''); }, placeholder: "Enter secret word...", className: "w-full bg-white border-2 border-stone-300 text-stone-800 px-4 py-5 rounded-xl focus:ring-4 focus:ring-amber-500/20 focus:border-amber-500 outline-none font-bold text-center text-xl font-serif shadow-sm", autoFocus: true }),
+                            error && React.createElement("div", { className: "text-red-500 text-center font-bold bg-red-50 py-3 rounded-lg border border-red-100" }, error),
+                            React.createElement("button", { type: "submit", className: "w-full bg-stone-800 text-[#fdf6e3] font-bold py-5 rounded-xl shadow-lg flex items-center justify-center gap-3 text-lg mt-4" }, React.createElement(Unlock, { size: 24 }), "Reveal")
+                        )
+                    )
+                ),
+
+                // CONTENT SCREEN (UNLOCKED)
+                selectedItem && unlockedIds.includes(selectedItem.id) && React.createElement("div", { className: "absolute inset-0 z-50 bg-[#fdf6e3] flex flex-col animate-in slide-in-from-right duration-300" },
+                    React.createElement("div", { className: "p-4 bg-[#fdf6e3]/90 backdrop-blur border-b border-stone-200 flex items-center gap-4" },
+                        React.createElement("button", { onClick: clearSelection, className: "p-2 -ml-2 rounded-full hover:bg-stone-200 text-stone-600" }, React.createElement(ArrowLeft, { size: 24 })),
+                        React.createElement("span", { className: "font-bold text-emerald-700 flex items-center gap-2 font-serif" }, React.createElement(Star, { size: 16, className: "fill-emerald-700" }), "Discovered")
+                    ),
+                    React.createElement("div", { className: "flex-1 p-6 overflow-y-auto" },
+                        React.createElement("div", { className: "bg-white rounded-lg p-8 shadow-2xl border border-stone-200 w-full max-w-md mx-auto relative mt-4 transform rotate-1" },
+                            React.createElement("div", { className: "absolute -top-3 left-1/2 -translate-x-1/2 w-32 h-8 bg-yellow-100/80 rotate-1 border-l border-r border-white/50 shadow-sm" }),
+                            React.createElement("h2", { className: "text-2xl font-bold text-stone-800 font-serif mb-6 border-b border-stone-100 pb-4" }, selectedItem.title),
+                            React.createElement("div", { className: "text-lg leading-relaxed font-serif text-stone-700" }, selectedItem.content)
+                        )
+                    )
+                )
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(React.createElement(App));
+    </script>
+</body>
+</html>
+
